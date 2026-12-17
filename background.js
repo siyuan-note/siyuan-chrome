@@ -239,12 +239,16 @@ async function siyuanCheckKernel({ ip, token, notebook, savePathTemplate, databa
     return { ok: true };
 }
 
+function legacyClipDocumentTitle(title) {
+    return title.replace(/[\\/]/g, "／");
+}
+
 function normalizeClipDocumentPath(parentPath, title) {
     let path = String(parentPath || "").trim().replaceAll("\\", "/");
     path = path.replace(/\/{2,}/g, "/");
     if (!path.startsWith("/")) path = "/" + path;
     if (path.length > 1) path = path.replace(/\/+$/, "");
-    return (path === "/" ? "" : path) + "/" + title;
+    return (path === "/" ? "" : path) + "/" + legacyClipDocumentTitle(title);
 }
 
 async function renderClipDocumentPath(requestData, title) {
@@ -308,6 +312,9 @@ async function createClippedDocument(requestData, title, markdown, withMath) {
             if (!requestData.parentDoc && requestData.savePathTemplate !== "/") {
                 return { ok: false, error: "tip_save_path_miss" };
             }
+            if (data.documentCapabilities.literalSlash !== true) {
+                title = legacyClipDocumentTitle(title);
+            }
             const id = newClipDocumentID();
             const created = await siyuanKernelFetch({ ...options,
                 path: "/api/filetree/createDocByParent",
@@ -363,7 +370,25 @@ async function addClippedDocToDatabase(apiBase, token, docId, databaseID) {
     return true;
 }
 
+// 3.8.9 正式版起数据库条目创建时将标题与路径分开处理，早期预览版仍会删除斜杠。
+function supportsDatabaseTitleSlashes(version) {
+    const match = typeof version === "string" && /^(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(version);
+    if (!match) return null;
+    const [, major, minor, patch, prerelease] = match;
+    if (Number(major) !== 3) return Number(major) > 3;
+    if (Number(minor) !== 8) return Number(minor) > 8;
+    return Number(patch) > 9 || (Number(patch) === 9 && !prerelease);
+}
+
 async function createClippedDocWithDatabaseTemplate(requestData, title, markdown, withMath) {
+    // 数据库模板自行决定目标笔记本，不能用普通保存位置的能力判断。
+    if (/[\\/]/.test(title)) {
+        const result = await siyuanKernelFetch({ ip: requestData.api, token: requestData.token, path: "/api/system/version" });
+        if (!result.ok || result.data?.code !== 0) return result;
+        const supported = supportsDatabaseTitleSlashes(result.data.data);
+        if (supported === null) return { ok: false, error: "tip_siyuan_kernel_unavailable" };
+        if (!supported) title = legacyClipDocumentTitle(title);
+    }
     return siyuanKernelFetch({
         ip: requestData.api,
         token: requestData.token,
@@ -384,8 +409,7 @@ async function createClippedDocWithDatabaseTemplate(requestData, title, markdown
 }
 
 async function handleArticleClip(requestData, apiBase, copyData, fetchFileErr) {
-    let title = requestData.title ? requestData.title : "Untitled";
-    title = title.replace(/[\\/]/g, "／");
+    const title = requestData.title || "Untitled";
 
     const { clipTemplate } = await storageSyncGet({ clipTemplate: SIYUAN_DEFAULT_CLIP_TEMPLATE });
     const markdown = buildClipMarkdown(requestData, copyData.md, clipTemplate);

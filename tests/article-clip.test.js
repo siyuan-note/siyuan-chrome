@@ -11,7 +11,9 @@ const docID = "20261027000000-clipdoc";
 
 const notebook = "20261101000000-notebok";
 const parentDoc = "20261101000000-parenta";
-const structuredCapabilities = {structuredPaths: true, titleFormats: ["plain", "inline-ast"], indexState: "ready"};
+const structuredCapabilities = {structuredPaths: true, literalSlash: true, titleFormats: ["plain", "inline-ast"], indexState: "ready"};
+const slashTitle = "A/B／C\\D//%2F/../";
+const legacyTitle = "A／B／C／D／／%2F／..／";
 
 async function clip(failedStage, template = false, options = {}) {
     const messages = [], calls = [], opened = [], requests = [];
@@ -85,7 +87,37 @@ test("database template creation does not perform a second database insertion", 
     assert.ok(messages.some(message => message.msg === "tip_clip_ok"));
     assert.ok(!calls.includes("/api/av/addAttributeViewBlocks"));
     assert.ok(!calls.includes("/api/notebook/getNotebookConf"));
+    assert.ok(!calls.includes("/api/system/version"));
 });
+
+for (const [version, expected] of [
+    ["3.8.8", legacyTitle], ["3.8.9-alpha.1", legacyTitle], ["3.8.9", slashTitle],
+    ["3.8.9+build.1", slashTitle], ["3.8.10", slashTitle], ["3.9.1-beta.3", slashTitle], ["4.0.0", slashTitle],
+]) {
+    test("database template handles slashes without a selected notebook on " + version, async () => {
+        const {requests, calls} = await clip(undefined, true, {
+            request: {title: slashTitle, notebook: "", parentDoc: "", savePathTemplate: ""},
+            respond: endpoint => endpoint === "/api/system/version"
+                ? {status: 200, json: async () => ({code: 0, data: version})} : undefined,
+        });
+        assert.deepEqual(calls, ["/api/system/version", "/api/av/createAttributeViewItemWithMarkdown"]);
+        assert.equal(requests[1].body.title, expected);
+    });
+}
+
+for (const [name, response] of [
+    ["server failure", {status: 500}],
+    ["kernel rejection", {status: 200, json: async () => ({code: -1, msg: "unavailable"})}],
+    ["invalid version", {status: 200, json: async () => ({code: 0, data: "unknown"})}],
+]) {
+    test("database version probe stops before writing on " + name, async () => {
+        const {calls, messages} = await clip(undefined, true, {
+            request: {title: slashTitle}, respond: () => response,
+        });
+        assert.deepEqual(calls, ["/api/system/version"]);
+        assert.ok(messages.some(message => message.func === "tip" || message.func === "tipKey"));
+    });
+}
 
 for (const displayPath of ["/anonnerdfrenzy/survival-llm", "/Ancestor/with/slashes/Parent", "/Old name", "/Duplicate", "/"]) {
     test(`selected parent identity is independent of display path: ${displayPath}`, async () => {
@@ -117,8 +149,24 @@ test("structured creation retains title cleanup and joined emoji without splitti
         request: {title: "  A\u00a0B\u200b\n\uE000\u{F0001}👩‍💻/C\\D  "},
     });
     const write = requests.find(request => request.endpoint.endsWith("/createDocByParent"));
-    assert.equal(write.body.title.text, "A B👩‍💻／C／D");
+    assert.equal(write.body.title.text, "A B👩‍💻/C\\D");
 });
+
+for (const parentID of [null, parentDoc]) {
+    for (const literalSlash of [true, false, undefined]) {
+        test("structured clip with parent " + parentID + " and literalSlash=" + literalSlash, async () => {
+            const {requests} = await clip(undefined, false, {
+                request: {parentDoc: parentID || "", title: slashTitle},
+                respond: endpoint => endpoint === "/api/notebook/getNotebookConf"
+                    ? {status: 200, json: async () => ({code: 0, data: {box: notebook, conf: {},
+                        documentCapabilities: {...structuredCapabilities, literalSlash}}})} : undefined,
+            });
+            const write = requests.find(request => request.endpoint.endsWith("/createDocByParent"));
+            assert.equal(write.body.title.text, literalSlash ? slashTitle : legacyTitle);
+            assert.equal(write.body.parentID, parentID);
+        });
+    }
+}
 
 test("structured identity reaches remote opening and image recovery, with math options retained", async () => {
     const {requests, opened, createdID} = await clip(undefined, false, {
@@ -147,9 +195,9 @@ test("a non-root legacy selection without an ID requires reselection", async () 
 });
 
 test("a successful old-kernel capability query retains legacy creation", async () => {
-    const {requests, messages} = await clip(undefined, false, {legacy: true, request: {savePathTemplate: "/Parent"}});
+    const {requests, messages} = await clip(undefined, false, {legacy: true, request: {savePathTemplate: "/Parent", title: slashTitle}});
     const write = requests.find(request => request.endpoint.endsWith("/createDocWithMd"));
-    assert.equal(write.body.path, "/Parent/Article");
+    assert.equal(write.body.path, "/Parent/" + legacyTitle);
     assert.equal(write.body.parentID, parentDoc);
     assert.ok(!requests.some(request => request.endpoint.endsWith("/createDocByParent")));
     assert.ok(messages.some(message => message.msg === "tip_clip_ok"));
@@ -157,11 +205,11 @@ test("a successful old-kernel capability query retains legacy creation", async (
 
 test("template mode still renders and uses the legacy path without a capability probe", async () => {
     const {calls, requests} = await clip(undefined, false, {
-        request: {savePathMode: "template", parentDoc: "", savePathTemplate: "/{{now}}"},
+        request: {savePathMode: "template", parentDoc: "", savePathTemplate: "/{{now}}", title: slashTitle},
         respond: endpoint => endpoint === "/api/template/renderSprig"
             ? {status: 200, json: async () => ({code: 0, data: "/2026/11"})} : undefined,
     });
-    assert.equal(requests.find(request => request.endpoint.endsWith("/createDocWithMd")).body.path, "/2026/11/Article");
+    assert.equal(requests.find(request => request.endpoint.endsWith("/createDocWithMd")).body.path, "/2026/11/" + legacyTitle);
     assert.ok(!calls.includes("/api/notebook/getNotebookConf"));
 });
 

@@ -18,7 +18,9 @@ SiYuan browser extension for Chrome.
 2. On a web page, select the content you want to clip, then choose "Copy to SiYuan" from the context menu
 3. Paste in SiYuan
 
-For whole-page clipping, select a notebook root or search for a parent document in the save location selector. On kernels that support structured document addressing, the extension saves under the selected document ID, including when an ancestor title contains `/` or the selected document has been renamed. If a saved location requires reselection, select it again in the extension. Older kernels retain the legacy save behavior; template paths use their existing rules.
+For whole-page clipping, select a notebook root or search for a parent document in the save location selector. On kernels that support structured document addressing, the extension saves under the selected document ID, including when an ancestor title contains `/` or the selected document has been renamed. If a saved location requires reselection, select it again in the extension.
+
+When the notebook supports literal slashes, clipping to the root or a selected parent preserves `/` and `\` in page titles. Database item templates also preserve these characters when using the page title on SiYuan 3.8.9 or later. Older kernels and save path templates still convert both characters to `／` to keep the title in a single path segment.
 
 ### ⌨️ Keyboard Shortcuts
 
