@@ -16,7 +16,6 @@ const fraction = '<p style="text-align: center;margin: 22px 0px 24px;">' +
     '</span>' +
     '<span>&nbsp;× (1 + 外挂增益 α)</span></p>';
 const summation = '<p style="text-align: center;margin: 22px 0px 24px;">' +
-    '<span>max</span>' +
     '<span style="display: inline-block;vertical-align: middle;text-align: center;margin: 0px 3px;">' +
     '<span style="display: block;"><span>max</span></span>' +
     '<span style="display: block;font-size: 0.7em;line-height: 1.15;"><span>ℋ, P</span></span>' +
@@ -91,4 +90,18 @@ test("browser article clipping uploads WeChat CSS formulas as kernel math", asyn
     assert.equal(formulas.length, 2);
     assert.match(formulas[0], /\\frac/);
     assert.match(formulas[1], /\\sum_\{i=1\}\^\{N\}/);
+});
+
+test("ordinary stacked text, mixed content and code are preserved", t => {
+    const stack = '<span style="display:inline-block"><span style="display:block">author</span>' +
+        '<span style="display:block">date</span></span>';
+    const {parser, clone} = createParser(t, '<div id="js_content"><p>' + stack + '</p>' +
+        fraction.replace("模型基座能力", "prefix" + stack) +
+        fraction.replace("模型基座能力", "<code>x</code>") +
+        fraction.replace("><span style=\"display: block;padding: 0px", ">extra<span style=\"display: block;padding: 0px") +
+        '</div>');
+    const content = clone.querySelector("#js_content");
+    const original = content.innerHTML;
+    parser._normalizeWeixinFormulas(content);
+    assert.equal(content.innerHTML, original);
 });
