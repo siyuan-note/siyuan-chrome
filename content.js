@@ -49,6 +49,7 @@ const eventDispatcher = async (request, sender, sendResponse) => {
         tempElement.appendChild(range.cloneContents());
         const sourceImages = Array.from(document.querySelectorAll("img")).filter(image => range.intersectsNode(image));
         siyuanNormalizePictureImages(tempElement, document.baseURI, sourceImages);
+        siyuanNormalizeHuggingFaceMath(tempElement);
         siyuanCleanZhihu(tempElement, document.URL);
         siyuanSendUpload(tempElement, request.tabId, request.srcUrl, "part", undefined, undefined, clipSettings);
     } else {
@@ -685,6 +686,65 @@ function siyuanProcessUnderlineStyle(tempElement) {
     }
 }
 
+// Hugging Face 博客混用 KaTeX 和美元符号包裹的 TeX，只处理剪藏副本。
+function siyuanNormalizeHuggingFaceMath(root) {
+    if (location.hostname !== "huggingface.co" || !location.pathname.startsWith("/blog/")) {
+        return;
+    }
+
+    const ignored = "pre, code, kbd, script, style, textarea, math, svg, [data-formula], [data-tex]";
+    // 部分博客的 MathML 去掉了 annotation 标签，源码紧跟在 mrow 后面。
+    root.querySelectorAll(".katex-display, .katex").forEach(element => {
+        if (element.closest(ignored) || !root.contains(element)) {
+            return;
+        }
+        const math = element.querySelector(".katex-mathml math");
+        const tail = math?.lastChild;
+        const tex = (math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent ||
+            (tail?.nodeType === Node.TEXT_NODE && tail.previousElementSibling ? tail.data : "")).trim();
+        if (tex) {
+            element.setAttribute("data-formula", tex);
+            element.textContent = tex;
+        }
+    });
+
+    // Markdown 可能已将两个下标之间的内容渲染为斜体。
+    root.querySelectorAll("p > em, li > em").forEach(em => {
+        const left = em.previousSibling;
+        const right = em.nextSibling;
+        if (!em.closest(ignored) && !em.children.length && left?.nodeType === Node.TEXT_NODE && right?.nodeType === Node.TEXT_NODE &&
+            /(?<![\\$])\$(?![\s$])[^$\n]*\\[a-zA-Z]+[^$\n]*$/.test(left.data) && /^[^$\n]*(?<![\s\\])\$(?![$\d])/.test(right.data) && !em.textContent.includes("$")) {
+            left.data += "_" + em.textContent + "_" + right.data;
+            right.remove();
+            em.remove();
+        }
+    });
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) {
+        const text = walker.currentNode;
+        if (text.data.includes("$") && !text.parentElement.closest(ignored + ", .katex")) {
+            texts.push(text);
+        }
+    }
+    for (const text of texts) {
+        const fragment = document.createDocumentFragment();
+        let start = 0;
+        for (const match of text.data.matchAll(/(?<![\\$])\$(?![\s$])([^$\r\n]+?)(?<![\s\\])\$(?![$\d])/g)) {
+            const span = document.createElement("span");
+            span.className = "math-inline";
+            span.setAttribute("data-formula", match[1]);
+            span.textContent = match[1];
+            fragment.append(text.data.slice(start, match.index), span);
+            start = match.index + match[0].length;
+        }
+        if (start) {
+            fragment.append(text.data.slice(start));
+            text.replaceWith(fragment);
+        }
+    }
+}
+
 const FORMULA_SELECTOR = "[data-formula]";
 
 function simplifyNestedTags(root, tagName) {
@@ -1291,6 +1351,7 @@ const siyuanGetReadability = async (tabId) => {
         // 重构并合并 Readability 前处理 https://github.com/siyuan-note/siyuan/issues/13306
         await siyuanPrepareYuqueCards(document);
         const clonedDoc = await siyuanGetCloneNode(document);
+        siyuanNormalizeHuggingFaceMath(clonedDoc);
         siyuanCleanZhihu(clonedDoc, document.URL);
         const yuqueImageSources = siyuanPrepareYuqueImages(document, clonedDoc);
         siyuanNormalizeYuqueCodeBlocks(clonedDoc);
